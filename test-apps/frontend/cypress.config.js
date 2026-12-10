@@ -10,7 +10,7 @@ module.exports = defineConfig({
       'foobar.com': '127.0.0.1',
     },
     baseUrl: 'http://localhost:1234',
-    env: {
+    expose: {
       codeCoverage: {
         exclude: ['cypress/**/*.*']
       }

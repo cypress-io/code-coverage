@@ -1,10 +1,15 @@
 {
   "extends": [
-    "config:base"
+    "config:recommended"
   ],
   "automerge": true,
   "major": {
     "automerge": false
+  },
+  "minimumReleaseAge": "7 days",
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "minimumReleaseAge": "0 days"
   },
   "prHourlyLimit": 2,
   "updateNotScheduled": false,
@@ -12,5 +17,11 @@
   "schedule": [
     "every weekend"
   ],
-  "masterIssue": true
+  "dependencyDashboard": true,
+  "packageRules": [
+    {
+      "matchPackageNames": ["cypress"],
+      "minimumReleaseAge": "0 days"
+    }
+  ]
 }

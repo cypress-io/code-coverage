@@ -2,7 +2,7 @@ const { defineConfig } = require('cypress')
 
 module.exports = defineConfig({
   fixturesFolder: false,
-  env: {
+  expose: {
     codeCoverage: {
       url: 'http://localhost:1234/__coverage__',
       exclude: 'cypress/**/*.*'

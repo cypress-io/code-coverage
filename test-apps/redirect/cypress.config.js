@@ -8,7 +8,7 @@ module.exports = defineConfig({
       return config
     },
     baseUrl: 'http://localhost:1234',
-    env: {
+    expose: {
       codeCoverage: {
         exclude: ['cypress/**/*.*']
       }

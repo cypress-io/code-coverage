@@ -8,7 +8,7 @@ module.exports = defineConfig({
     specPattern: './**/spec.js',
     supportFile: 'support.js',
     baseUrl: 'http://localhost:1234',
-    env: {
+    expose: {
       codeCoverage: {
         exclude: ['spec.js', 'support.js']
       }

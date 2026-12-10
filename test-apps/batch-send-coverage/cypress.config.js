@@ -2,7 +2,7 @@ const { defineConfig } = require('cypress')
 
 module.exports = defineConfig({
   fixturesFolder: false,
-  env: {
+  expose: {
     sendCoverageBatchSize: 1
   },
   e2e: {

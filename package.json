@@ -39,6 +39,24 @@
     "cypress": ">=15.10.0",
     "webpack": "^4 || ^5"
   },
+  "exports": {
+    "./common-utils": "./common-utils.js",
+    "./cypress-config": "./cypress-config.js",
+    "./middleware/express": "./middleware/express.js",
+    "./middleware/hapi": "./middleware/hapi.js",
+    "./middleware/nextjs": "./middleware/nextjs.js",
+    "./package.json": "./package.json",
+    "./plugins": "./plugins.js",
+    "./support-utils": "./support-utils.js",
+    "./support": "./support.js",
+    "./task-utils": "./task-utils.js",
+    "./task": {
+      "types": "./task.d.ts",
+      "default": "./task.js"
+    },
+    "./use-babelrc": "./use-babelrc.js",
+    "./*.js": "./*.js"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/cypress-io/code-coverage.git"

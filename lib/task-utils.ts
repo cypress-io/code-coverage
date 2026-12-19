@@ -383,9 +383,10 @@ export function includeAllFiles(
   const nycCoverage: CoverageMapData = JSON.parse(
     readFileSync(nycFilename, 'utf8')
   )
-  const coverageKeys = Object.keys(nycCoverage)
-  const coveredPaths = coverageKeys.map((key) =>
-    nycCoverage[key].path.replace(/\\/g, '/')
+  const normalizeCase = (path: string) =>
+    process.platform === 'win32' ? path.toLowerCase() : path
+  const coveredPaths = Object.values(nycCoverage).map(({ path }) =>
+    normalizeCase(path.replace(/\\/g, '/'))
   )
 
   log('coverage has %d record(s)', coveredPaths.length)
@@ -396,7 +397,7 @@ export function includeAllFiles(
 
   let changed = false
   allFiles.forEach((fullPath) => {
-    if (coveredPaths.includes(fullPath)) {
+    if (coveredPaths.includes(normalizeCase(fullPath))) {
       return
     }
     log('adding empty coverage for file %s', fullPath)

@@ -754,9 +754,11 @@ The [cypress-example-conduit-app](https://github.com/cypress-io/cypress-example-
 
 ### Workers on one machine
 
-`cypress run --workers` runs specs in several processes on the same machine. Each worker saves its coverage to its own file, `.nyc_output/out-<worker index>.json`, and the plugin writes one report from all of them after the last spec finishes. `checkCoverage` thresholds are checked against that combined report.
+`cypress run --workers` runs specs in several processes on the same machine. It needs Cypress 16.7.0 or later. You don't need to set anything up for coverage: after the last spec finishes, the plugin combines every worker's coverage into `.nyc_output/out.json` and writes one report from it. `checkCoverage` thresholds are checked against that combined coverage.
 
-This needs a Cypress version that passes `workerIndex` to `setupNodeEvents`. Delete `.nyc_output` before each run, as you would without workers, so files left by an earlier run with more workers aren't merged in. If you also split specs across CI machines, save every file in `.nyc_output` from each machine, not only `out.json`.
+While specs run, each worker saves its coverage to its own file, `.nyc_output/out-<worker index>.json`. The plugin deletes those files once they're combined.
+
+If you also split specs across CI machines, follow the steps above. Each machine still ends up with one `out.json` that covers all of its workers.
 
 ## TypeScript users
 

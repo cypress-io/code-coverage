@@ -4,7 +4,15 @@ import {
   CoverageMap as IstanbulCoverageMap
 } from 'istanbul-lib-coverage'
 import { join, resolve } from 'path'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from 'fs'
 import execa from 'execa'
 import {
   showNycInfo,
@@ -62,22 +70,49 @@ const nycReportOptions = (function getNycOption() {
   return nycReportOptions
 })()
 
-const nycFilename = join(nycReportOptions['temp-dir'] as string, 'out.json')
+const tempDir = nycReportOptions['temp-dir'] as string
+const nycFilename = join(tempDir, 'out.json')
 
-let coverageMap: IstanbulCoverageMap = (() => {
-  const previousCoverage = existsSync(nycFilename)
-    ? JSON.parse(readFileSync(nycFilename, 'utf8'))
-    : {}
-  return createCoverageMap(previousCoverage)
-})()
+// Set when "cypress run --workers" runs specs in several processes at once
+let workerIndex: number | null = null
+let coverageMap: IstanbulCoverageMap = createCoverageMap({})
 
-function saveCoverage(coverage: unknown): void {
+const workerFilename = (index: number): string =>
+  join(tempDir, `out-${index}.json`)
+
+function loadCoverage(filename: string): IstanbulCoverageMap {
+  return createCoverageMap(
+    existsSync(filename) ? JSON.parse(readFileSync(filename, 'utf8')) : {}
+  )
+}
+
+function findFiles(pattern: RegExp): string[] {
+  if (!existsSync(tempDir)) {
+    return []
+  }
+  return readdirSync(tempDir)
+    .filter((name) => pattern.test(name))
+    .map((name) => join(tempDir, name))
+}
+
+/** Removes the workers' files, including a temp file left by a worker that was killed */
+function removeWorkerFiles(): void {
+  findFiles(/^out-\d+\.json(\.\d+\.tmp)?$/).forEach((filename) => {
+    log('removing worker coverage file %s', filename)
+    rmSync(filename, { force: true })
+  })
+}
+
+function saveCoverage(coverage: unknown, filename: string): void {
   if (!existsSync(nycReportOptions.tempDir as string)) {
     mkdirSync(nycReportOptions.tempDir as string, { recursive: true })
     log('created folder %s for output coverage', nycReportOptions.tempDir)
   }
 
-  writeFileSync(nycFilename, JSON.stringify(coverage, null, 2))
+  // A process killed during the write would otherwise leave invalid JSON that fails the merge
+  const tempFilename = `${filename}.${process.pid}.tmp`
+  writeFileSync(tempFilename, JSON.stringify(coverage, null, 2))
+  renameSync(tempFilename, filename)
 }
 
 function maybePrintFinalCoverageFiles(folder: string): void {
@@ -167,7 +202,7 @@ const tasks = {
     if (isInteractive) {
       log('reset code coverage in interactive mode')
       coverageMap = createCoverageMap({})
-      saveCoverage(coverageMap)
+      saveCoverage(coverageMap, nycFilename)
     }
 
     return null
@@ -191,52 +226,85 @@ const tasks = {
 
   /**
    * Saves the coverage to the nyc output file and generates the report,
-   * using the "coverage:report" script when package.json has one
+   * using the "coverage:report" script when package.json has one.
+   * With "--workers", each worker only saves its own coverage, and the report
+   * is generated once from "after:run".
    */
   coverageReport(): Promise<string | null> {
-    saveCoverage(coverageMap)
-
-    showNycInfo(nycFilename)
-
-    const allSourceFilesMissing = checkAllPathsNotFound(nycFilename)
-    if (allSourceFilesMissing) {
-      tryFindingLocalFiles(nycFilename)
+    if (workerIndex != null) {
+      saveCoverage(coverageMap, workerFilename(workerIndex))
+      log('worker %d saved its coverage', workerIndex)
+      return Promise.resolve(null)
     }
 
-    resolveRelativePaths(nycFilename)
-
-    if (customNycReportScript) {
-      log(
-        'saving coverage report using script "%s" from package.json, command: %s',
-        DEFAULT_CUSTOM_COVERAGE_SCRIPT_NAME,
-        customNycReportScript
-      )
-      log('current working directory is %s', process.cwd())
-      return execa('npm', ['run', DEFAULT_CUSTOM_COVERAGE_SCRIPT_NAME], {
-        stdio: 'inherit'
-      }).then(() => null)
-    }
-
-    if (nycReportOptions.all) {
-      log('nyc needs to report on all included files')
-      includeAllFiles(nycFilename, nycReportOptions)
-    }
-
-    log('calling NYC reporter with options %o', nycReportOptions)
-    log('current working directory is %s', process.cwd())
-    const NYC = require('nyc')
-    const nyc = new NYC(nycReportOptions)
-
-    const returnReportFolder = (): string => {
-      const reportFolder = nycReportOptions['report-dir'] as string
-      log('after reporting, returning the report folder name %s', reportFolder)
-
-      maybePrintFinalCoverageFiles(reportFolder)
-
-      return reportFolder
-    }
-    return nyc.report().then(returnReportFolder)
+    saveCoverage(coverageMap, nycFilename)
+    return generateReport()
   }
+}
+
+/**
+ * Combines every worker's coverage into the nyc output file and generates the report.
+ */
+async function reportWorkersCoverage(): Promise<void> {
+  const workerFiles = findFiles(/^out-\d+\.json$/)
+  if (!workerFiles.length) {
+    log('skipping coverage report, no worker saved any coverage')
+    return
+  }
+
+  // The existing nyc output file goes last. It may hold empty "all: true" placeholders,
+  // and istanbul-lib-coverage 3.0.0 loses the coverage of a file merged into one.
+  const combinedCoverage = createCoverageMap({})
+  workerFiles.concat(nycFilename).forEach((filename) => {
+    combinedCoverage.merge(loadCoverage(filename))
+  })
+  saveCoverage(combinedCoverage, nycFilename)
+  removeWorkerFiles()
+
+  await generateReport()
+}
+
+function generateReport(): Promise<string | null> {
+  showNycInfo(nycFilename)
+
+  const allSourceFilesMissing = checkAllPathsNotFound(nycFilename)
+  if (allSourceFilesMissing) {
+    tryFindingLocalFiles(nycFilename)
+  }
+
+  resolveRelativePaths(nycFilename)
+
+  if (customNycReportScript) {
+    log(
+      'saving coverage report using script "%s" from package.json, command: %s',
+      DEFAULT_CUSTOM_COVERAGE_SCRIPT_NAME,
+      customNycReportScript
+    )
+    log('current working directory is %s', process.cwd())
+    return execa('npm', ['run', DEFAULT_CUSTOM_COVERAGE_SCRIPT_NAME], {
+      stdio: 'inherit'
+    }).then(() => null)
+  }
+
+  if (nycReportOptions.all) {
+    log('nyc needs to report on all included files')
+    includeAllFiles(nycFilename, nycReportOptions)
+  }
+
+  log('calling NYC reporter with options %o', nycReportOptions)
+  log('current working directory is %s', process.cwd())
+  const NYC = require('nyc')
+  const nyc = new NYC(nycReportOptions)
+
+  const returnReportFolder = (): string => {
+    const reportFolder = nycReportOptions['report-dir'] as string
+    log('after reporting, returning the report folder name %s', reportFolder)
+
+    maybePrintFinalCoverageFiles(reportFolder)
+
+    return reportFolder
+  }
+  return nyc.report().then(returnReportFolder)
 }
 
 /**
@@ -254,16 +322,41 @@ export = function registerCodeCoverageTasks(
   on: Cypress.PluginEvents,
   config: Cypress.PluginConfigOptions
 ): Cypress.PluginConfigOptions {
+  // Each worker saves to its own file, since workers finish specs at the same time
+  workerIndex =
+    'workerIndex' in config && typeof config.workerIndex === 'number'
+      ? config.workerIndex
+      : null
+  if (workerIndex === 0) {
+    // Files from an interrupted run. Cypress starts the other workers after this returns,
+    // so none of them has saved anything yet.
+    removeWorkerFiles()
+  }
+  coverageMap =
+    workerIndex == null ? loadCoverage(nycFilename) : createCoverageMap({})
+
   on('task', tasks)
 
   const codeCoverageConfig = config.expose.codeCoverage as
     | { checkCoverage?: boolean }
     | undefined
-  if (codeCoverageConfig?.checkCoverage === true) {
-    on('after:run', checkCoverageAfterRun)
-  } else if (
-    nycReportOptions['check-coverage'] ||
-    nycReportOptions.checkCoverage
+  const checkCoverage = codeCoverageConfig?.checkCoverage === true
+
+  if (workerIndex === 0 || checkCoverage) {
+    // Under --workers, after:run fires once, in worker 0, after every worker has finished
+    on('after:run', async () => {
+      if (workerIndex === 0) {
+        await reportWorkersCoverage()
+      }
+      if (checkCoverage) {
+        await checkCoverageAfterRun()
+      }
+    })
+  }
+
+  if (
+    !checkCoverage &&
+    (nycReportOptions['check-coverage'] || nycReportOptions.checkCoverage)
   ) {
     console.warn(
       'NYC option "check-coverage" is ignored. To enforce coverage thresholds, set "expose.codeCoverage.checkCoverage" to true in your Cypress config'
